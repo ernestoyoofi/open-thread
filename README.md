@@ -198,7 +198,7 @@ location / {
 
 ## Continuous integration
 
-`.github/workflows/docker.yml` builds a container image from a root `Dockerfile` and pushes it to `ghcr.io/<owner>/<repo>` on pushes to `main`. This repository does not commit a Dockerfile, so the job exits with a notice until you add one. Trigger it from the Actions tab with `workflow_dispatch` after that.
+`.github/workflows/build.yml` is a starting point for CI, not a complete pipeline. It runs manually, checks out the repository, and sets up Node 22 and the Go toolchain from `backend/go.mod`. The frontend build, backend test and build, and image publishing steps are left as commented TODOs for whoever finishes the assignment.
 
 ## Ports
 

@@ -1,0 +1,38 @@
+name: Build
+
+on:
+  workflow_dispatch:
+  # TODO: add push or pull_request triggers once the pipeline is filled in.
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      # TODO: build the frontend.
+      # - name: Build frontend
+      #   run: cd frontend && npm ci && npm run build
+
+      # TODO: test and build the backend.
+      # - name: Build backend
+      #   run: cd backend && go test ./... && go build ./cmd/server
+
+      # TODO: build the container image and push it to a registry.
