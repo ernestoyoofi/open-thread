@@ -1,8 +1,10 @@
 node_modules/
-dist/
 .env
 *.log
 .DS_Store
 coverage.out
 playwright-report/
 test-results/
+/open-thread
+backend/internal/web/dist/*
+!backend/internal/web/dist/.gitkeep

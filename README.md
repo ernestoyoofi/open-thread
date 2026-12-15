@@ -20,6 +20,7 @@ The interface is monochrome black and white in both light and dark mode, set in 
 - Frontend: Vite, React, TypeScript, Tailwind CSS v4, `@gravity-ui/icons`, Framer Motion, Geist variable fonts from Fontsource.
 - Backend: Go standard library `net/http` router, `pgx/v5`, PostgreSQL 18, AWS SDK for Go v2 against S3 compatible storage (RustFS).
 - Storage: photos are uploaded to S3 through the API and served from a public read bucket.
+- Serving: the frontend build is embedded into the Go binary, so one process on port 8080 serves both the UI and the API.
 
 No `Dockerfile` or `docker-compose.yml` is included on purpose. The brief asked to run PostgreSQL and RustFS with plain Docker commands only.
 
@@ -29,14 +30,16 @@ No `Dockerfile` or `docker-compose.yml` is included on purpose. The brief asked 
 .
 ├── .env.example          Root environment template, copied to .env locally
 ├── .gitignore
+├── Makefile              Build the frontend, embed it, then build the server
 ├── DESIGN.md             Design direction, palette, typography, motion
 ├── README.md
 ├── backend
-│   ├── cmd/server        API entry point
+│   ├── cmd/server        Server entry point, serves the UI and the API
 │   ├── internal/config   Environment loading and validation
 │   ├── internal/httpapi  Routes, handlers, middleware, integration tests
 │   ├── internal/storage  S3 client, bucket setup, public URL builder
-│   └── internal/store    Connection pool and embedded SQL migrations
+│   ├── internal/store    Connection pool and embedded SQL migrations
+│   └── internal/web      Embedded frontend bundle and SPA file handler
 └── frontend
     ├── index.html
     ├── public/favicon.svg
@@ -51,7 +54,7 @@ No `Dockerfile` or `docker-compose.yml` is included on purpose. The brief asked 
 ## Requirements
 
 - Go 1.26 or newer
-- Node.js 22 or newer and npm
+- Node.js 22 or newer and npm, only needed to build the frontend
 - Docker for PostgreSQL 18 and RustFS
 
 ## Environment
@@ -66,9 +69,9 @@ The local `.env` is ignored by git. Only `.env.example` belongs in the repositor
 
 | Variable | Default in example | Purpose |
 | --- | --- | --- |
-| `APP_ADDR` | `:8080` | Address the Go API listens on |
+| `APP_ADDR` | `:8080` | Address the server listens on |
 | `DATABASE_URL` | `postgres://openthread:openthread@127.0.0.1:5432/openthread?sslmode=disable` | PostgreSQL connection string |
-| `CORS_ALLOWED_ORIGINS` | `http://localhost:5173,http://localhost:4173` | Comma separated browser origins allowed to call the API |
+| `CORS_ALLOWED_ORIGINS` | `http://localhost:5173` | Comma separated browser origins allowed to call the API from a different origin |
 | `S3_ENDPOINT` | `http://127.0.0.1:9000` | Internal S3 endpoint the API uses for uploads, deletes, and health checks. May be a Docker hostname |
 | `S3_PUBLIC_ENDPOINT` | `http://localhost:9000` | Browser facing S3 endpoint used only to build media URLs |
 | `S3_REGION` | `us-east-1` | S3 region, RustFS accepts any value |
@@ -83,7 +86,7 @@ Two extra optional variables help tests and deployments:
 - `ENV_FILE=/path/to/file` makes the backend load a specific env file instead of searching for `.env`.
 - `TEST_DATABASE_URL`, `TEST_S3_ENDPOINT`, `TEST_S3_PUBLIC_ENDPOINT`, `TEST_S3_BUCKET`, `TEST_S3_ACCESS_KEY`, `TEST_S3_SECRET_KEY` override integration test targets.
 
-The frontend always calls the same origin path `/api/v1`. In development and preview the Vite proxy forwards `/api` to `http://127.0.0.1:8080`. Override that target with `VITE_API_PROXY_TARGET` in the shell that starts Vite if the API runs elsewhere.
+The frontend always calls the same origin path `/api/v1`. In production the Go server on port 8080 answers both the static files and the API, so no CORS or second host is involved. In development the Vite server proxies `/api` to `http://127.0.0.1:8080`. Override that target with `VITE_API_PROXY_TARGET` in the shell that starts Vite if the server runs elsewhere.
 
 ## Run PostgreSQL and RustFS with Docker
 
@@ -131,15 +134,21 @@ To stop and remove the containers later (volumes stay unless you pass `-v`):
 docker rm -f open-thread-postgres open-thread-rustfs
 ```
 
-## Run the backend
+## Build and run
+
+One command builds the frontend, copies it into the server package, and compiles the binary:
 
 ```bash
-cd backend
-go mod download
-go run ./cmd/server
+make build
 ```
 
-The server loads `.env` from the current directory or a parent, so running from `backend/` picks up the root `.env`. It applies embedded SQL migrations, ensures the bucket exists, then listens on `:8080`.
+The result is `./open-thread` in the project root. It loads `.env` from the current directory, applies the embedded SQL migrations, ensures the S3 bucket exists, and listens on `:8080`, serving the UI and the API from the same process.
+
+```bash
+./open-thread
+```
+
+Open `http://localhost:8080`. Client routes such as `/t/12` reload correctly because the server falls back to the embedded `index.html` for paths that are not files. Hashed files under `/assets` are cached for a year, and the HTML itself is always revalidated.
 
 Health check:
 
@@ -149,7 +158,26 @@ curl http://127.0.0.1:8080/api/v1/healthz
 
 Expected response: `{"database":"ok","status":"ok","storage":"ok"}`.
 
-## Run the frontend
+```bash
+make test    # go test -race ./... from backend/
+make lint    # npm run lint plus go vet
+```
+
+### Without make
+
+```bash
+cd frontend
+npm ci
+npm run build
+mkdir -p ../backend/internal/web/dist
+cp -R dist/. ../backend/internal/web/dist/
+cd ../backend
+go build -o ../open-thread ./cmd/server
+```
+
+The copy step matters: `go:embed` only reads files inside the module, so the build output has to sit in `backend/internal/web/dist` at compile time. That directory is ignored by git except for its placeholder file. If the bundle was never copied, the server still starts and answers page requests with a short message asking for `make build`.
+
+## Frontend development
 
 ```bash
 cd frontend
@@ -157,59 +185,34 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:5173`. The Vite dev server proxies `/api` to the Go API on port 8080.
-
-## Frontend build and preview
+Open `http://localhost:5173`. Vite serves the app with hot reload and proxies `/api` to the Go server on port 8080, which runs separately:
 
 ```bash
-cd frontend
-npm run build
-npm run preview
+make dev-backend
 ```
-
-`npm run build` runs the TypeScript build and writes static files to `frontend/dist`. `npm run preview` serves the build on `http://localhost:4173` with the same `/api` proxy to port 8080. Lint with `npm run lint`.
 
 ## Deployment
 
-1. Run PostgreSQL and RustFS anywhere reachable by the API. Set `DATABASE_URL` and the S3 variables in the backend environment. Keep `S3_ENDPOINT` on the private network path and set `S3_PUBLIC_ENDPOINT` to the address browsers can open. The media URLs in API responses use `S3_PUBLIC_ENDPOINT` and `S3_PUBLIC_PATHSTYLE`; uploads and deletes always use `S3_ENDPOINT`.
-2. Build the Go binary with `cd backend && go build -o open-thread-server ./cmd/server` and run it with the production environment and an explicit `ENV_FILE` if needed.
-3. Build the frontend with `cd frontend && npm run build` and serve `frontend/dist` from a static host or reverse proxy.
-4. Route `/api/` to the Go API on port 8080 and fall back other paths to `/index.html` so client side routes such as `/t/12` work on refresh.
+The binary is the whole deployment. There is no separate static host and no second web server in front of it.
 
-Example nginx location blocks:
-
-```nginx
-root /var/www/open-thread;
-index index.html;
-
-location /api/ {
-    proxy_pass http://127.0.0.1:8080;
-    proxy_set_header Host $host;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    client_max_body_size 12m;
-}
-
-location / {
-    try_files $uri $uri/ /index.html;
-}
-```
-
-`client_max_body_size` should stay above the 5 MB photo limit plus form overhead.
+1. Run PostgreSQL and RustFS somewhere the server can reach. Set `DATABASE_URL` and the S3 variables in the environment or in a `.env` file next to the binary. Keep `S3_ENDPOINT` on the private network path and set `S3_PUBLIC_ENDPOINT` to the address browsers can open. Media URLs use `S3_PUBLIC_ENDPOINT` and `S3_PUBLIC_PATHSTYLE`; uploads and deletes always use `S3_ENDPOINT`.
+2. Run `make build` on a machine with Node and Go, then copy `open-thread` to the host.
+3. Start it with the production environment, for example `ENV_FILE=/etc/open-thread.env ./open-thread`. `APP_ADDR` controls the listen address.
+4. The app speaks plain HTTP. If the host needs HTTPS, terminate TLS at the network edge and forward to port 8080. The frontend only calls relative `/api/v1` paths, so no build time URL is involved.
 
 ## Continuous integration
 
-`.github/workflows/build.yml` is a starting point for CI, not a complete pipeline. It runs manually, checks out the repository, and sets up Node 22 and the Go toolchain from `backend/go.mod`. The frontend build, backend test and build, and image publishing steps are left as commented TODOs for whoever finishes the assignment.
+`.github/workflows/build.yml` is a starting point for CI, not a complete pipeline. It runs manually, checks out the repository, and sets up Node 22 and the Go toolchain from `backend/go.mod`. The frontend build, backend test and build, and image publishing steps are left as commented TODOs for whoever finishes the assignment. Any full build has to run the frontend build before `go build` because the bundle is embedded; `make build` does both in order.
 
 ## Ports
 
 | Service | Port | Notes |
 | --- | --- | --- |
 | PostgreSQL | 5432 | Database `openthread`, test database `openthread_test` |
-| RustFS S3 API | 9000 | Uploads from the API and public photo reads |
+| RustFS S3 API | 9000 | Uploads from the server and public photo reads |
 | RustFS console | 9001 | Web console for local inspection |
-| Go API | 8080 | Prefix `/api/v1` |
-| Vite dev server | 5173 | Proxies `/api` to port 8080 |
-| Vite preview server | 4173 | Serves the production build with the same proxy |
+| Open Thread server | 8080 | Serves the UI, the client routes, and the API under `/api/v1` |
+| Vite dev server | 5173 | Development only, proxies `/api` to port 8080 |
 
 ## API overview
 
@@ -252,7 +255,13 @@ Backend unit and integration tests use a real PostgreSQL test database and the r
 docker exec open-thread-postgres createdb -U openthread openthread_test
 ```
 
-Run them from `backend/`:
+Run everything from the project root:
+
+```bash
+make test
+```
+
+Or directly from `backend/`:
 
 ```bash
 go test ./...
@@ -268,6 +277,8 @@ cd frontend
 npm run lint
 npm run build
 ```
+
+`npm run build` alone writes `frontend/dist` and does not touch the server. The `internal/web` tests run with the backend suite and check SPA fallback, asset caching, missing files, rejected writes, and the message shown when no bundle was embedded.
 
 The integration suite covers health, sessions and identity, auth failures, CORS, thread and reply CRUD, ownership checks, nesting rejection, cascade deletes with media, uploads, public fetch, photo replacement, media deletion, orphan cleanup, pagination, `author=me`, validation errors, and unknown routes.
 

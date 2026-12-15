@@ -15,6 +15,7 @@ import (
 	"open-thread/backend/internal/httpapi"
 	"open-thread/backend/internal/storage"
 	"open-thread/backend/internal/store"
+	"open-thread/backend/internal/web"
 )
 
 func main() {
@@ -55,9 +56,13 @@ func run() error {
 	app := httpapi.New(cfg, db.Pool(), objects, logger)
 	go app.RunMediaCleanup(ctx)
 
+	root := http.NewServeMux()
+	root.Handle("/api/", app)
+	root.Handle("/", web.NewHandler())
+
 	server := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           app,
+		Handler:           root,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -66,7 +71,7 @@ func run() error {
 
 	errCh := make(chan error, 1)
 	go func() {
-		logger.Info("api listening", "addr", cfg.Addr, "bucket", cfg.S3.Bucket, "public_endpoint", cfg.S3.PublicEndpoint, "public_pathstyle", cfg.S3.PublicPathStyle)
+		logger.Info("server listening", "addr", cfg.Addr, "frontend", "embedded", "bucket", cfg.S3.Bucket, "public_endpoint", cfg.S3.PublicEndpoint, "public_pathstyle", cfg.S3.PublicPathStyle)
 		errCh <- server.ListenAndServe()
 	}()
 

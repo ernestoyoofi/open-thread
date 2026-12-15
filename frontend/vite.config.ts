@@ -17,9 +17,4 @@ export default defineConfig({
     strictPort: true,
     proxy,
   },
-  preview: {
-    port: 4173,
-    strictPort: true,
-    proxy,
-  },
 })

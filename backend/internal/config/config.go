@@ -45,7 +45,7 @@ func Load() (Config, error) {
 		},
 	}
 
-	origins := envOr("CORS_ALLOWED_ORIGINS", "http://localhost:5173,http://localhost:4173")
+	origins := envOr("CORS_ALLOWED_ORIGINS", "http://localhost:5173")
 	for _, origin := range strings.Split(origins, ",") {
 		if trimmed := strings.TrimSpace(origin); trimmed != "" {
 			cfg.CORSAllowedOrigins = append(cfg.CORSAllowedOrigins, strings.TrimRight(trimmed, "/"))
